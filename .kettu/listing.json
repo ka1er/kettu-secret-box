@@ -1,0 +1,22 @@
+{
+  "language": "en",
+  "name": "Secret Box",
+  "description": "Masked secret input cards for passwords, OTPs & API keys.",
+  "tags": ["secret", "password", "otp", "credentials", "security"],
+  "examples": {
+    "en": [
+      "Log in to my router admin page using a secret box",
+      "Ask me for my API key securely and write it to .env"
+    ],
+    "zh-CN": [
+      "帮我登录路由器后台，密码弹密钥框让我填",
+      "把我的 API Key 安全写进 .env，别让我发在聊天里"
+    ]
+  },
+  "locales": {
+    "zh-CN": {
+      "name": "密钥盒",
+      "description": "原生掩码密钥输入卡片：支持网页安全输入、环境配置与临时凭据。"
+    }
+  }
+}

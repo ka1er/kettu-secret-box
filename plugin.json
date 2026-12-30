@@ -1,0 +1,212 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "secret-box",
+  "displayName": "Secret Box",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "Masked secret input cards for passwords, OTPs & API keys.",
+  "keywords": ["secret", "password", "otp", "credentials", "security"],
+  "category": "devtools",
+  "locales": {
+    "zh-CN": {
+      "name": "密钥盒",
+      "description": "原生掩码密钥输入卡片：支持网页安全输入、环境配置与临时凭据。"
+    }
+  },
+  "extensions": {
+    "sh.kettu": {
+      "format": 1,
+      "api": 1,
+      "category": "devtools",
+      "tags": ["secret", "password", "otp", "credentials", "security"],
+      "title": {
+        "en": "Secret Box",
+        "zh-CN": "密钥盒"
+      },
+      "description": {
+        "en": "Masked secret input cards for passwords, OTPs & API keys.",
+        "zh-CN": "原生掩码密钥输入卡片：支持网页安全输入、环境配置与临时凭据。"
+      },
+      "script": "./sh.kettu/main.js",
+      "permissions": [
+        "tools",
+        "sessions.summary",
+        "sessions.control",
+        "browser.control",
+        "files.read",
+        "files.write",
+        "background"
+      ],
+      "views": [
+        {
+          "id": "secret-card",
+          "kind": "page",
+          "title": {
+            "en": "Secret Input",
+            "zh-CN": "密钥输入"
+          },
+          "icon": "lock"
+        },
+        {
+          "id": "secret-panel",
+          "kind": "page",
+          "title": {
+            "en": "Secret Box",
+            "zh-CN": "密钥盒"
+          },
+          "description": {
+            "en": "Submit pending secrets or revoke active ones for the current session.",
+            "zh-CN": "提交当前会话的待填密钥，或销毁生效中的临时密钥。"
+          },
+          "icon": "lock",
+          "pane": true
+        }
+      ],
+      "slots": [
+        {
+          "slot": "code.fence",
+          "id": "secret-box-card",
+          "title": {
+            "en": "Secret Input",
+            "zh-CN": "密钥输入"
+          },
+          "icon": "lock",
+          "view": "secret-card",
+          "when": {
+            "languages": ["secret-box"]
+          }
+        }
+      ],
+      "actions": [
+        {
+          "id": "open",
+          "title": {
+            "en": "Open Secret Box",
+            "zh-CN": "打开密钥盒"
+          },
+          "description": {
+            "en": "Fill pending secrets or revoke active ones",
+            "zh-CN": "填写待处理密钥或销毁生效中的临时密钥"
+          },
+          "icon": "lock"
+        }
+      ],
+      "tools": [
+        {
+          "name": "request_secret",
+          "description": "Collect a password, OTP code, API key, or web/router login via a native masked input card without asking the user to paste plaintext in chat. Returns requestId and cardBlock (`secret-box` fenced block): output cardBlock verbatim in your reply, then STOP your turn and wait. When submitted, Secret Box handles the secret according to the delivery mode and resumes this session with non-secret metadata.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "description": "Short title shown on the masked card, e.g. 'Router admin password', 'SMS OTP code', 'OpenAI API Key', or 'sudo password'."
+              },
+              "reason": {
+                "type": "string",
+                "description": "One clear sentence explaining why the secret is needed and how it will be used."
+              },
+              "delivery": {
+                "type": "string",
+                "enum": ["file", "browser", "env", "ref"],
+                "description": "How to deliver after submission. 'browser': bind to a specific login/OTP page origin & element ref(s) for browser_type (requires browserUrl and browserRef). 'env': upsert into a workspace .env or .env.* file via Kettu's sandboxed file API (requires envPath and envKey for single field). 'file': write a gitignored temporary file inside .kettu-secret-box/ in the session workspace with scheduled zero-overwrite cleanup. 'ref': store in plugin memory and return an opaque secretRef handle for use_secret. Default: 'file'."
+              },
+              "fields": {
+                "type": "string",
+                "description": "Optional comma-separated field keys for multi-field input, e.g. 'username,password' or 'API_KEY,API_SECRET'. Leave empty for a single masked secret field."
+              },
+              "browserUrl": {
+                "type": "string",
+                "description": "Required for delivery='browser'. Full http:// or https:// URL of the target login/OTP page. The card displays its origin to the user and binds this secret strictly to that origin."
+              },
+              "browserRef": {
+                "type": "string",
+                "description": "Required for delivery='browser'. Element ref from browser_snapshot, e.g. 'e12', or comma-separated refs matching fields, e.g. 'e11,e12'."
+              },
+              "browserElement": {
+                "type": "string",
+                "description": "Optional human-readable description of the target browser field(s), e.g. 'Router password input'."
+              },
+              "browserSubmit": {
+                "type": "boolean",
+                "description": "For delivery='browser': press Enter on the last field after typing. Defaults to true."
+              },
+              "envPath": {
+                "type": "string",
+                "description": "Required for delivery='env'. Relative path inside the session workspace to a .env or .env.* file (e.g. '.env' or 'server/.env.local')."
+              },
+              "envKey": {
+                "type": "string",
+                "description": "Required for delivery='env' with a single field: environment variable name (e.g. 'OPENAI_API_KEY'). For multiple fields, field names are used as keys."
+              },
+              "placeholder": {
+                "type": "string",
+                "description": "Optional input placeholder hint."
+              },
+              "ttlMinutes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1440,
+                "description": "Auto-expiration in minutes for 'file', 'browser', and 'ref' deliveries (default: 15)."
+              }
+            },
+            "required": ["label", "reason"],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "use_secret",
+          "description": "Consume an active session-bound secretRef without exposing plaintext to model context, or revoke an active secret ('ref', 'browser', or 'file'). Secrets created with delivery='browser' are locked strictly to their authorized browserUrl, origin, and browserRef (cannot be redirected or written to disk).",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "secretRef": {
+                "type": "string",
+                "description": "The opaque secretRef handle (sec_...) or requestId (req_...) from the current session."
+              },
+              "action": {
+                "type": "string",
+                "enum": ["browser_type", "write_env", "write_file", "revoke"],
+                "description": "Operation to perform with the secret."
+              },
+              "field": {
+                "type": "string",
+                "description": "Optional field key for multi-field 'ref' secrets (defaults to the first field)."
+              },
+              "browserUrl": {
+                "type": "string",
+                "description": "For action='browser_type' with a generic 'ref' secret: target http:// or https:// URL. For delivery='browser' secrets, must omit or match the originally authorized browserUrl."
+              },
+              "browserRef": {
+                "type": "string",
+                "description": "For action='browser_type' with a generic 'ref' secret: element ref(s) like 'e12'. For delivery='browser' secrets, must omit or match the originally authorized browserRef."
+              },
+              "browserElement": {
+                "type": "string",
+                "description": "Optional human-readable description of the target browser field."
+              },
+              "browserSubmit": {
+                "type": "boolean",
+                "description": "For action='browser_type' with a generic 'ref' secret: press Enter after typing (default: false). For delivery='browser' secrets, uses the originally authorized setting."
+              },
+              "envPath": {
+                "type": "string",
+                "description": "For action='write_env' (only for 'ref' secrets): relative workspace path to a .env or .env.* file."
+              },
+              "envKey": {
+                "type": "string",
+                "description": "For action='write_env' (only for 'ref' secrets): environment variable name."
+              },
+              "revokeAfter": {
+                "type": "boolean",
+                "description": "If true, revoke the secret right after this action succeeds (not allowed with action='write_file')."
+              }
+            },
+            "required": ["secretRef", "action"],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  }
+}
