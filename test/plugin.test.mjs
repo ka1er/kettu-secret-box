@@ -460,3 +460,213 @@ test('S4: single field named login always renders as masked secret; script has z
   })
   assert.equal(card.blocks.find((b) => b.type === 'form').fields[0].type, 'secret')
 })
+
+test('composer.action opens secret-panel and statusbar.item tracks per-session lifecycle, locale, and expiry', async () => {
+  const startNow = 1_700_100_000_000
+  const plugin = loadPlugin(pluginDir, {
+    now: startNow,
+    locale: 'zh-CN',
+    sessions: [makeSession('s1'), makeSession('s2')],
+    sessionsSend: (opts) => ({ id: opts.id, delivered: 'sent' }),
+    files: { sessions: { s1: {}, s2: {} } },
+  })
+
+  // composer.action works in an active session and in New session (no session context)
+  const runInSession = await plugin.hook('slot.run', {
+    slot: 'composer.action',
+    id: 'composer-secret-box',
+    locale: 'zh-CN',
+    text: 'draft text untouched',
+    session: makeSession('s1'),
+  })
+  assert.deepEqual(runInSession, { open: { view: 'secret-panel' } })
+
+  const runNewSession = await plugin.hook('slot.run', {
+    slot: 'composer.action',
+    id: 'composer-secret-box',
+    locale: 'en',
+    text: '',
+  })
+  assert.deepEqual(runNewSession, { open: { view: 'secret-panel' } })
+
+  // Idle or missing session -> statusbar returns nothing (zero noise)
+  assert.equal(
+    (await plugin.hook('slot.item', { slot: 'statusbar.item', id: 'statusbar-secret-box', locale: 'zh-CN' })) ?? null,
+    null,
+  )
+  assert.equal(
+    (await plugin.hook('slot.item', {
+      slot: 'statusbar.item',
+      id: 'statusbar-secret-box',
+      locale: 'zh-CN',
+      session: makeSession('s1'),
+    })) ?? null,
+    null,
+  )
+
+  // Request in s1 -> s1 statusbar shows warning; s2 stays isolated (null)
+  const req1 = await plugin.tool(
+    'request_secret',
+    { label: '路由器后台超级管理员登录专用超长密码标签测试', reason: '登录后台', delivery: 'ref', ttlMinutes: 2 },
+    { session: 's1' },
+  )
+  const itemS1Pending = plugin.items.get('statusbar-secret-box/s1')
+  assert.equal(itemS1Pending.tone, 'warning')
+  assert.equal(itemS1Pending.icon, 'lock')
+  assert.ok(itemS1Pending.text.startsWith('待填密钥：'))
+  assert.ok(itemS1Pending.text.endsWith('…'))
+  assert.equal(plugin.items.has('statusbar-secret-box/s2'), false)
+  assert.equal(
+    (await plugin.hook('slot.item', {
+      slot: 'statusbar.item',
+      id: 'statusbar-secret-box',
+      locale: 'zh-CN',
+      session: makeSession('s2'),
+    })) ?? null,
+    null,
+  )
+  const pulledS1 = await plugin.hook('slot.item', {
+    slot: 'statusbar.item',
+    id: 'statusbar-secret-box',
+    locale: 'en',
+    session: makeSession('s1'),
+  })
+  assert.equal(pulledS1.tone, 'warning')
+  assert.ok(pulledS1.text.startsWith('Secret needed: '))
+
+  // Second pending request in s1 -> switches to count badge value='2'
+  const req2 = await plugin.tool(
+    'request_secret',
+    { label: 'API Key', reason: 'Write .env', delivery: 'env', envPath: '.env', envKey: 'API_KEY' },
+    { session: 's1' },
+  )
+  const itemS1Two = plugin.items.get('statusbar-secret-box/s1')
+  assert.equal(itemS1Two.tone, 'warning')
+  assert.equal(itemS1Two.value, '2')
+
+  // Locale change updates active statusbar items to English
+  await plugin.emit('app.locale', { locale: 'en' })
+  assert.equal(plugin.items.get('statusbar-secret-box/s1').text, 'Secrets needed')
+  assert.equal(plugin.items.get('statusbar-secret-box/s1').value, '2')
+
+  // Cancel req1 -> back to single pending (req2)
+  await plugin.hook('view.action', {
+    view: 'secret-card',
+    params: {},
+    locale: 'en',
+    context: { session: makeSession('s1') },
+    action: `cancel:${req1.requestId}`,
+  })
+  assert.equal(plugin.items.get('statusbar-secret-box/s1').text, 'Secret needed: API Key')
+  assert.equal(plugin.items.get('statusbar-secret-box/s1').value, undefined)
+
+  // Submit req2 (.env) -> permanent .env leaves 0 active temp secrets -> statusbar disappears
+  await plugin.hook('view.action', {
+    view: 'secret-card',
+    params: {},
+    locale: 'en',
+    context: { session: makeSession('s1') },
+    action: `submit:${req2.requestId}`,
+    values: { secret: 'sk-test-env-val' },
+  })
+  assert.equal(plugin.items.has('statusbar-secret-box/s1'), false)
+
+  // Quick-send a temp ref secret in s1 -> statusbar switches to info active state
+  await plugin.hook('view.action', {
+    view: 'secret-panel',
+    params: {},
+    locale: 'zh-CN',
+    context: { session: makeSession('s1') },
+    action: 'quick-send',
+    values: { label: '短信验证码', secret: '654321', delivery: 'ref' },
+  })
+  const activeItem = plugin.items.get('statusbar-secret-box/s1')
+  assert.equal(activeItem.tone, 'info')
+  assert.equal(activeItem.text, '临时密钥生效中')
+
+  // Advancing past 15m TTL auto-expires secret and clears statusbar item
+  await plugin.advance(16 * 60 * 1000)
+  assert.equal(plugin.items.has('statusbar-secret-box/s1'), false)
+
+  // File secret + manual revoke via use_secret clears statusbar immediately
+  const fileReq = await plugin.tool(
+    'request_secret',
+    { label: 'SSH Pass', reason: 'Deploy', delivery: 'file', ttlMinutes: 10 },
+    { session: 's2' },
+  )
+  await plugin.hook('view.action', {
+    view: 'secret-card',
+    params: {},
+    locale: 'zh-CN',
+    context: { session: makeSession('s2') },
+    action: `submit:${fileReq.requestId}`,
+    values: { secret: 'ssh-pass-1' },
+  })
+  assert.equal(plugin.items.get('statusbar-secret-box/s2').tone, 'info')
+  await plugin.tool('use_secret', { secretRef: fileReq.requestId, action: 'revoke' }, { session: 's2' })
+  assert.equal(plugin.items.has('statusbar-secret-box/s2'), false)
+})
+
+test('statusbar prioritizes cleanup retry (danger) over pending requests and excludes failed items from active count', async () => {
+  const plugin = loadPlugin(pluginDir, {
+    locale: 'zh-CN',
+    sessions: [makeSession('s5')],
+    storage: {
+      requests_v1: [
+        {
+          id: 'req_0123456789abcdef',
+          sessionId: 's5',
+          label: '旧临时密码',
+          reason: '测试清理失败',
+          delivery: 'file',
+          fields: ['secret'],
+          browserRefs: [],
+          browserSubmit: false,
+          ttlMinutes: 15,
+          status: 'submitted',
+          createdAt: 1000,
+          submittedAt: 2000,
+          expiresAt: Date.now() + 60_000,
+          filePaths: { secret: '.kettu-secret-box/stuck-dir' },
+        },
+      ],
+    },
+    files: {
+      sessions: {
+        s5: {
+          '.kettu-secret-box/stuck-dir/inside.txt': 'dir-marker',
+        },
+      },
+    },
+  })
+
+  // Revoke fails because path is a directory -> sets cleanupFailed=true and statusbar tone='danger'
+  await assert.rejects(
+    plugin.tool('use_secret', { secretRef: 'req_0123456789abcdef', action: 'revoke' }, { session: 's5' }),
+  )
+  const dangerOnly = plugin.items.get('statusbar-secret-box/s5')
+  assert.equal(dangerOnly.tone, 'danger')
+  assert.equal(dangerOnly.text, '临时密钥待重试清理')
+
+  // A new pending secret request in the same session MUST NOT mask the danger cleanup retry
+  await plugin.tool(
+    'request_secret',
+    { label: '新待填口令', reason: '继续操作', delivery: 'ref' },
+    { session: 's5' },
+  )
+  const dangerWithPending = plugin.items.get('statusbar-secret-box/s5')
+  assert.equal(dangerWithPending.tone, 'danger')
+  assert.equal(dangerWithPending.text, '临时密钥待重试清理')
+  assert.ok(dangerWithPending.detail.includes('1 项待填密钥'))
+  assert.ok(!dangerWithPending.detail.includes('生效中'))
+
+  // English slot.item pull matches the same danger priority with pending count
+  const enDanger = await plugin.hook('slot.item', {
+    slot: 'statusbar.item',
+    id: 'statusbar-secret-box',
+    locale: 'en',
+    session: makeSession('s5'),
+  })
+  assert.equal(enDanger.tone, 'danger')
+  assert.ok(enDanger.detail.includes('1 pending request(s)'))
+})

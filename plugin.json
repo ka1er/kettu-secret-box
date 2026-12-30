@@ -75,6 +75,33 @@
           "when": {
             "languages": ["secret-box"]
           }
+        },
+        {
+          "slot": "composer.action",
+          "id": "composer-secret-box",
+          "title": {
+            "en": "Secret Box",
+            "zh-CN": "密钥盒"
+          },
+          "description": {
+            "en": "Open Secret Box to fill pending secrets or send a masked credential",
+            "zh-CN": "打开密钥盒填写待处理密钥或安全发送临时凭据"
+          },
+          "icon": "lock"
+        },
+        {
+          "slot": "statusbar.item",
+          "id": "statusbar-secret-box",
+          "title": {
+            "en": "Secret Box",
+            "zh-CN": "密钥盒"
+          },
+          "description": {
+            "en": "Shows pending secret requests and active temporary secrets in this session",
+            "zh-CN": "显示当前会话待填密钥与生效中的临时密钥状态"
+          },
+          "icon": "lock",
+          "view": "secret-panel"
         }
       ],
       "actions": [

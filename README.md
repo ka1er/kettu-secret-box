@@ -12,7 +12,7 @@ Native masked secret input cards for Kettu — collect passwords, OTP codes, API
   2. `env` — Upserts keys into a non-symlink `.env` or `.env.*` file inside the current session workspace using Kettu's sandboxed `files.*` API with optimistic version locking and strict round-trip parsing checks.
   3. `file` — Writes temporary files into a gitignored `.kettu-secret-box/` directory inside the session workspace and schedules automatic cleanup via `background.schedule` (overwrites the file to 0 bytes before calling `files.delete` so zero secret bytes enter the OS Trash).
   4. `ref` — Keeps credentials strictly in plugin memory as a session-bound opaque `secretRef` handle until revoked or expired.
-- **Proactive panel push**: Open **Plugins › Secret Box** in any session to send an OTP code or secret directly to that session.
+- **Proactive panel push & composer shortcuts**: Click the 🔒 button in the composer (`composer.action`) or open **Plugins › Secret Box** in any session to fill pending requests or send an OTP code/secret directly. A session-scoped status bar indicator (`statusbar.item`) surfaces pending requests or active temporary secrets under the composer and hides automatically when idle.
 - **Zero external dependencies & zero `process.run`**: Runs purely inside Kettu's Tier 2 sandbox across macOS, Linux, and Windows with no network permissions and no shell/host module access.
 
 ## Platform notes

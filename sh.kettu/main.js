@@ -47,6 +47,8 @@
 const STORAGE_KEY = 'requests_v1'
 const BG_SWEEP_NAME = 'sweep-expired'
 const TEMP_DIR_NAME = '.kettu-secret-box'
+const COMPOSER_SLOT_ID = 'composer-secret-box'
+const STATUSBAR_SLOT_ID = 'statusbar-secret-box'
 const MAX_HISTORY_FINALIZED = 40
 const DEFAULT_TTL_MINUTES = 15
 const MAX_TTL_MINUTES = 1440
@@ -685,25 +687,38 @@ async function sweepExpired(forceResync = false) {
   const list = await loadRequests()
   const now = Date.now()
   let changed = false
+  /** @type {Set<string>} */
+  const affectedSessions = new Set()
   for (const req of list) {
     if (req.status === 'submitted' && req.expiresAt && req.expiresAt <= now && isRetainedActive(req)) {
       try {
         await wipeRequestSecret(req, 'expired')
         changed = true
+        affectedSessions.add(req.sessionId)
       } catch {
         changed = true
+        affectedSessions.add(req.sessionId)
       }
     }
   }
   for (const [ref, entry] of secretVault.entries()) {
-    if (entry.expiresAt <= now) secretVault.delete(ref)
+    if (entry.expiresAt <= now) {
+      secretVault.delete(ref)
+      affectedSessions.add(entry.sessionId)
+    }
   }
   if (changed) {
     await saveRequests(list)
     await syncBackgroundSweep(list)
     await kettu.call('views.refresh')
-  } else if (forceResync) {
-    await syncBackgroundSweep(list)
+    await syncStatusbarForSessions(list, affectedSessions)
+  } else {
+    if (affectedSessions.size > 0) {
+      await syncStatusbarForSessions(list, affectedSessions)
+    }
+    if (forceResync) {
+      await syncBackgroundSweep(list)
+    }
   }
   return list
 }
@@ -953,6 +968,7 @@ exports.request_secret = async (args, { session }) => {
   list.unshift(record)
   await saveRequests(list)
   await kettu.call('views.refresh')
+  await syncStatusbarForSessions(list, [session])
   await kettu.call('ui.openView', 'secret-panel')
 
   const cardBlock = `\`\`\`secret-box\n${requestId}\n\`\`\``
@@ -1012,11 +1028,13 @@ exports.use_secret = async (args, { session }) => {
       await saveRequests(list)
       await syncBackgroundSweep(list)
       await kettu.call('views.refresh')
+      await syncStatusbarForSessions(list, [session])
       throw err
     }
     await saveRequests(list)
     await syncBackgroundSweep(list)
     await kettu.call('views.refresh')
+    await syncStatusbarForSessions(list, [session])
     return { ok: true, status: 'revoked', requestId: req.id }
   }
 
@@ -1167,6 +1185,7 @@ exports.use_secret = async (args, { session }) => {
     await saveRequests(list)
     await syncBackgroundSweep(list)
     await kettu.call('views.refresh')
+    await syncStatusbarForSessions(list, [session])
     result.revoked = true
   }
 
@@ -1414,10 +1433,144 @@ function renderRequestBlocks(req, locale) {
   return blocks
 }
 
+// ---- Statusbar slot helpers ----------------------------------------------------------------------
+
+/**
+ * Collapses whitespace and truncates labels cleanly for single-line statusbar display.
+ * @param {string} raw
+ * @param {number} maxLen
+ * @returns {string}
+ */
+function shortLabel(raw, maxLen) {
+  const clean = String(raw || '').replace(/\s+/g, ' ').trim()
+  if (clean.length <= maxLen) return clean
+  return `${clean.slice(0, Math.max(1, maxLen - 1))}…`
+}
+
+/**
+ * Builds the session-scoped `statusbar.item` payload, or `null` when idle (zero UI noise).
+ * Priority: failed temp-file cleanup (danger) > pending secret request (warning) > active temporary secret (info).
+ * @param {SecretRequestMeta[]} list
+ * @param {string} sessionId
+ * @param {string | undefined} locale
+ * @returns {import('@kettuai/plugin-api').SlotItem | null}
+ */
+function buildStatusbarItem(list, sessionId, locale) {
+  if (!sessionId) return null
+  const sessionReqs = list.filter((r) => r.sessionId === sessionId)
+  const pending = sessionReqs.filter((r) => r.status === 'pending')
+  const active = sessionReqs.filter((r) => r.status === 'submitted' && isRetainedActive(r))
+  const failedCleanup = active.filter((r) => r.cleanupFailed)
+  const healthyActive = active.filter((r) => !r.cleanupFailed)
+
+  if (failedCleanup.length > 0) {
+    const detail =
+      pending.length > 0
+        ? t(
+            locale,
+            `点击打开密钥盒重试销毁 · 另有 ${pending.length} 项待填密钥`,
+            `Click to retry cleanup in Secret Box · ${pending.length} pending request(s)`,
+          )
+        : t(locale, '点击打开密钥盒重试销毁临时文件', 'Click to open Secret Box and retry temp file cleanup')
+    return {
+      text: t(locale, '临时密钥待重试清理', 'Secret cleanup retry'),
+      ...(failedCleanup.length > 1 ? { value: String(failedCleanup.length) } : {}),
+      detail,
+      tone: 'danger',
+      icon: 'lock',
+    }
+  }
+
+  if (pending.length > 0) {
+    const label = shortLabel(pending[0].label, isZh(locale) ? 16 : 22)
+    const text =
+      pending.length === 1
+        ? t(locale, `待填密钥：${label}`, `Secret needed: ${label}`)
+        : t(locale, '待填密钥', 'Secrets needed')
+    const detail =
+      healthyActive.length > 0
+        ? t(
+            locale,
+            `点击打开密钥盒填写 · 另有 ${healthyActive.length} 项临时密钥生效中`,
+            `Click to fill in Secret Box · ${healthyActive.length} active secret(s)`,
+          )
+        : t(locale, '点击打开密钥盒填写', 'Click to open Secret Box')
+    return {
+      text,
+      ...(pending.length > 1 ? { value: String(pending.length) } : {}),
+      detail,
+      tone: 'warning',
+      icon: 'lock',
+    }
+  }
+
+  if (healthyActive.length > 0) {
+    return {
+      text:
+        healthyActive.length === 1
+          ? t(locale, '临时密钥生效中', 'Active secret')
+          : t(locale, '临时密钥生效中', 'Active secrets'),
+      ...(healthyActive.length > 1 ? { value: String(healthyActive.length) } : {}),
+      detail: t(locale, '点击打开密钥盒查看或立即销毁', 'Click to view or revoke in Secret Box'),
+      tone: 'info',
+      icon: 'lock',
+    }
+  }
+
+  return null
+}
+
+/**
+ * Pushes updated statusbar items for the affected sessions only (strict session isolation).
+ * Never throws into callers so UI updates cannot block secret delivery or revocation.
+ * @param {SecretRequestMeta[]} list
+ * @param {Iterable<string>} sessionIds
+ * @param {string | undefined} [locale]
+ */
+async function syncStatusbarForSessions(list, sessionIds, locale) {
+  const unique = [...new Set([...sessionIds].filter((id) => typeof id === 'string' && id.length > 0))]
+  if (unique.length === 0) return
+  let resolvedLocale = locale
+  if (!resolvedLocale) {
+    try {
+      resolvedLocale = await kettu.call('app.locale')
+    } catch {
+      resolvedLocale = 'en'
+    }
+  }
+  for (const sessionId of unique) {
+    const item = buildStatusbarItem(list, sessionId, resolvedLocale)
+    try {
+      await kettu.call('ui.setItem', STATUSBAR_SLOT_ID, item, { session: sessionId })
+    } catch {
+      // Ignore UI sync errors so core secret flows never fail.
+    }
+  }
+}
+
 // ---- Kettu Event Listeners (top-level) -----------------------------------------------------------
 
 kettu.on('background.wake', async () => {
   await sweepExpired(true)
+})
+
+kettu.on('app.locale', async ({ locale }) => {
+  const list = await sweepExpired()
+  const activeSessions = new Set(list.filter((r) => isRetainedActive(r)).map((r) => r.sessionId))
+  await syncStatusbarForSessions(list, activeSessions, locale)
+})
+
+kettu.on('slot.item', async ({ id, session, locale }) => {
+  if (id !== STATUSBAR_SLOT_ID) return null
+  if (!session?.id) return null
+  const list = await sweepExpired()
+  return buildStatusbarItem(list, session.id, locale)
+})
+
+kettu.on('slot.run', ({ id }) => {
+  if (id === COMPOSER_SLOT_ID || id === STATUSBAR_SLOT_ID) {
+    return { open: { view: 'secret-panel' } }
+  }
 })
 
 kettu.on('view.data', async ({ view, subject, context, locale }) => {
@@ -1596,6 +1749,7 @@ kettu.on('view.action', async ({ action, values, context, locale }) => {
     await saveRequests(list)
     await syncBackgroundSweep(list)
     await kettu.call('views.refresh')
+    await syncStatusbarForSessions(list, [activeSessionId], locale)
     if (failed > 0) {
       return {
         error: t(
@@ -1641,6 +1795,7 @@ kettu.on('view.action', async ({ action, values, context, locale }) => {
       await saveRequests(list)
       await syncBackgroundSweep(list)
       await kettu.call('views.refresh')
+      await syncStatusbarForSessions(list, [activeSessionId], locale)
       await kettu.call('sessions.send', { id: activeSessionId, text: resumeText })
       return { notice: summary }
     } catch (err) {
@@ -1668,6 +1823,7 @@ kettu.on('view.action', async ({ action, values, context, locale }) => {
     req.status = 'cancelled'
     await saveRequests(list)
     await kettu.call('views.refresh')
+    await syncStatusbarForSessions(list, [req.sessionId], locale)
     try {
       await kettu.call('sessions.send', {
         id: req.sessionId,
@@ -1688,10 +1844,12 @@ kettu.on('view.action', async ({ action, values, context, locale }) => {
       await saveRequests(list)
       await syncBackgroundSweep(list)
       await kettu.call('views.refresh')
+      await syncStatusbarForSessions(list, [req.sessionId], locale)
       return { notice: t(locale, '临时密钥已销毁', 'Temporary secret revoked.') }
     } catch (err) {
       await saveRequests(list)
       await kettu.call('views.refresh')
+      await syncStatusbarForSessions(list, [req.sessionId], locale)
       return { error: err instanceof Error ? err.message : formatFileError('SHRED_FAILED', locale) }
     }
   }
@@ -1717,6 +1875,7 @@ kettu.on('view.action', async ({ action, values, context, locale }) => {
       await saveRequests(list)
       await syncBackgroundSweep(list)
       await kettu.call('views.refresh')
+      await syncStatusbarForSessions(list, [req.sessionId], locale)
       await kettu.call('sessions.send', { id: req.sessionId, text: resumeText })
       return { notice: summary }
     } catch (err) {
