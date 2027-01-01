@@ -407,7 +407,7 @@ async function upsertWorkspaceEnv(sessionId, envPath, entries, locale) {
   if (st) {
     try {
       const readRes = await kettu.call('files.read', { session: sessionId, path: safePath })
-      if (readRes.more) {
+      if (readRes.nextOffset != null) {
         throw new Error(formatFileError('ENV_MULTILINE_UNSUPPORTED', locale))
       }
       existing = readRes.text || ''

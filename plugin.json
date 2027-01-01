@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "secret-box",
   "displayName": "Secret Box",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "description": "Masked secret input cards for passwords, OTPs & API keys.",
   "keywords": ["secret", "password", "otp", "credentials", "security"],

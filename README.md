@@ -1,6 +1,6 @@
 # Secret Box
 
-> **Current version**: `v0.1.0` (Kettu Marketplace `@chunluren/secret-box`) | **Release policy**: [RELEASING.md](./RELEASING.md) | **Changelog**: [CHANGELOG.md](./CHANGELOG.md) | **中文说明**: [README.zh-CN.md](./README.zh-CN.md)
+> **Current version**: `v0.1.1` (Kettu Marketplace `@chunluren/secret-box`) | **Release policy**: [RELEASING.md](./RELEASING.md) | **Changelog**: [CHANGELOG.md](./CHANGELOG.md) | **中文说明**: [README.zh-CN.md](./README.zh-CN.md)
 
 Native masked secret input cards for Kettu — collect passwords, OTP codes, API keys, and web/router logins without pasting plaintext into chat.
 

@@ -1,6 +1,6 @@
 # 密钥盒（Secret Box）
 
-> **当前版本**：`v0.1.0`（Kettu 商店 `@chunluren/secret-box`）｜**版本规则**：见 [RELEASING.md](./RELEASING.md)｜**更新日志**：见 [CHANGELOG.md](./CHANGELOG.md)｜**English**: [README.md](./README.md)
+> **当前版本**：`v0.1.1`（Kettu 商店 `@chunluren/secret-box`）｜**版本规则**：见 [RELEASING.md](./RELEASING.md)｜**更新日志**：见 [CHANGELOG.md](./CHANGELOG.md)｜**English**: [README.md](./README.md)
 
 为 Kettu 提供原生掩码密钥输入卡片：收集密码、验证码、API 密钥和网页/路由器后台登录凭据，避免用户直接在聊天框粘贴明文。
 
